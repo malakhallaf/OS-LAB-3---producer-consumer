@@ -8,6 +8,14 @@
 #include <random>
 #include <ctime>
 #include <cstring>
+#include <csignal>
+
+volatile sig_atomic_t running = 1;
+
+void handleSignal (int sigNum)
+{
+    running = 0;
+}
 
 struct bufferItem {
     char name[11];
@@ -15,6 +23,7 @@ struct bufferItem {
 };
 
 struct sharedBuffer {
+    int capacity;
     int nextProdWrite;
     int consReadNext;
     sem_t mutex;
@@ -28,11 +37,10 @@ void printDateTime(const char* commodity)
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     struct tm* t = localtime(&ts.tv_sec);
-    long ms = ts.tv_nsec / 1000000;
 
-    fprintf(stderr, "[%02d/%02d/%04d %02d:%02d:%02d.%03ld] %s: ",
-            t->tm_mon + 1, t->tm_mday, t->tm_year + 1900,
-            t->tm_hour, t->tm_min, t->tm_sec, ms, commodity);
+    fprintf(stderr, "%04d/%02d/%02d %02d:%02d:%02d %s: ",
+            t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
+            t->tm_hour, t->tm_min, t->tm_sec, commodity);
 }
 
 int main(int argc, char* argv[])
@@ -102,12 +110,25 @@ if (created)
         perror("sem_init");
         return 1;
     }
+    shared->capacity = N;
+}
+else
+{
+    if (shared->capacity != N)
+    {
+        fprintf(stderr, "%d does not match size of already existing buffer\n", N);
+        munmap(shared, shm_size);
+        return 1;
+    }
 }
 
 std::default_random_engine generator(std::random_device{}());
 std::normal_distribution<double> distribution(mean, stddev);
 
-while (true)
+signal(SIGINT, handleSignal);
+signal(SIGTERM, handleSignal);
+
+while (running)
 {
     double price = distribution(generator);
 
@@ -117,7 +138,10 @@ while (true)
     printDateTime(commodity);
     fprintf(stderr, "trying to get mutex on shared buffer\n");
 
-    sem_wait(&shared->isEmpty);
+    if (sem_wait(&shared->isEmpty) == -1)
+    {
+        break;
+    }
     sem_wait(&shared->mutex);
 
     printDateTime(commodity);
@@ -136,4 +160,6 @@ while (true)
 
     usleep(sleep_ms * 1000);
 }
+munmap(shared, shm_size);
+return 0;
 }

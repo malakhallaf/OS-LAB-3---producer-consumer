@@ -114,6 +114,12 @@ if (created)
 }
 else
 {
+    int retries = 0;
+    while (shared->capacity == 0 && retries < 100)
+    {
+        usleep(1000);
+        retries++;
+    }
     if (shared->capacity != N)
     {
         fprintf(stderr, "%d does not match size of already existing buffer\n", N);
@@ -125,8 +131,12 @@ else
 std::default_random_engine generator(std::random_device{}());
 std::normal_distribution<double> distribution(mean, stddev);
 
-signal(SIGINT, handleSignal);
-signal(SIGTERM, handleSignal);
+struct sigaction sa{};
+sa.sa_handler = handleSignal;
+sigemptyset(&sa.sa_mask);
+sa.sa_flags = 0;
+sigaction(SIGINT, &sa, nullptr);
+sigaction(SIGTERM, &sa, nullptr);
 
 while (running)
 {
@@ -142,8 +152,11 @@ while (running)
     {
         break;
     }
-    sem_wait(&shared->mutex);
-
+    if (sem_wait(&shared->mutex) == -1)
+    {
+        sem_post(&shared->isEmpty);
+        break;
+    }    
     printDateTime(commodity);
     fprintf(stderr, "placing %.2lf on shared buffer\n", price);
 

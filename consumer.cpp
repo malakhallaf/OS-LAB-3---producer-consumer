@@ -7,6 +7,14 @@
 #include <cstdlib>
 #include <string>
 #include <deque>
+#include <csignal>
+
+volatile sig_atomic_t running = 1;
+
+void handleSignal (int sigNum)
+{
+    running = 0;
+}
 
 struct bufferItem {
     char name[11];
@@ -14,6 +22,7 @@ struct bufferItem {
 };
 
 struct sharedBuffer {
+    int capacity;
     int nextProdWrite;
     int consReadNext;
     sem_t mutex;
@@ -126,6 +135,16 @@ if (created)
         perror("sem_init");
         return 1;
     }
+    shared->capacity = N;
+}
+else
+{
+    if (shared->capacity != N)
+    {
+        fprintf(stderr, "%d does not match size of already existing buffer\n", N);
+        munmap(shared, shm_size);
+        return 1;
+    }
 }
 
 commodity commodities[11] = {
@@ -134,9 +153,15 @@ commodity commodities[11] = {
 
 printDashboard(commodities);
 
-while (true)
+signal(SIGINT, handleSignal);
+signal(SIGTERM, handleSignal);
+
+while (running)
 {
-    sem_wait(&shared->isFull);
+    if (sem_wait(&shared->isFull) == -1)
+    {
+        break;
+    }
     sem_wait(&shared->mutex);
     bufferItem item = shared->buffer[shared->consReadNext];
     shared->consReadNext = (shared->consReadNext + 1) % N;
@@ -195,4 +220,10 @@ while (true)
     }
     printDashboard(commodities);
 }
+sem_destroy(&shared->mutex);
+sem_destroy(&shared->isEmpty);
+sem_destroy(&shared->isFull);
+munmap(shared, shm_size);
+shm_unlink("/shared_buffer");
+return 0;
 }
